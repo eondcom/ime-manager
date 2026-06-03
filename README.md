@@ -8,6 +8,13 @@ Pop!\_OS / Ubuntu 계열 + IBus/Fcitx5/Kime 환경을 위한 GTK3 GUI 관리 도
 
 ---
 
+## 문서
+
+- [한글 IME 설정 가이드](docs/korean-ime-setup.md) — ibus-hangul 설치·설정, 한/영 키, IntelliJ, 앱별 동작
+- [노트북 뚜껑 닫기 절전 안 될 때](docs/lid-suspend-fix.md) — AC 연결 시 HandleLidSwitchExternalPower 미설정 문제 해결
+
+---
+
 ## 기능
 
 ### 한글 입력기 (IME)
