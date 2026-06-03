@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=IME & 트랙볼 관리
+Comment=한글 입력기 전환 및 Kensington 트랙볼 데몬 관리
+Exec=python3 /home/dell/Downloads/ime-manager/ime-manager.py
+Icon=input-keyboard
+Terminal=false
+Categories=Settings;HardwareSettings;
+Keywords=IME;ibus;fcitx;kime;trackball;kensington;한글;
