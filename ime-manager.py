@@ -5,9 +5,12 @@ import gi
 gi.require_version('Gtk', '3.0')
 from gi.repository import Gtk, GLib, Gdk
 
-import os, re, glob, subprocess, tempfile, threading, shutil
+import os, re, glob, subprocess, tempfile, threading, shutil, sys
 
 # ── 상수 ────────────────────────────────────────────────────────────────────
+
+VERSION = "1.2.0"
+APP_DIR = os.path.dirname(os.path.abspath(__file__))
 
 IME_LIST = ['ibus', 'fcitx5', 'kime']
 
@@ -190,6 +193,35 @@ def get_failed_ports():
                 failed.append(port)
     return failed
 
+# ── 업데이트 ────────────────────────────────────────────────────────────────
+
+def get_remote_version():
+    """GitHub에서 최신 버전 태그 조회. 실패 시 None."""
+    r = run(['git', '-C', APP_DIR, 'fetch', '--tags', 'origin'], timeout=10)
+    if r.returncode != 0:
+        return None
+    r2 = run(['git', '-C', APP_DIR, 'tag', '--sort=-version:refname'])
+    tags = [t.strip() for t in r2.stdout.splitlines() if t.strip()]
+    return tags[0] if tags else None
+
+def get_local_commit():
+    r = run(['git', '-C', APP_DIR, 'rev-parse', '--short', 'HEAD'])
+    return r.stdout.strip() if r.returncode == 0 else '?'
+
+def get_remote_commit():
+    r = run(['git', '-C', APP_DIR, 'rev-parse', '--short', 'origin/main'])
+    return r.stdout.strip() if r.returncode == 0 else '?'
+
+def do_git_pull():
+    """git pull 실행. (업데이트 있음, 메시지) 반환."""
+    r = run(['git', '-C', APP_DIR, 'pull', '--ff-only', 'origin', 'main'], timeout=30)
+    updated = 'Already up to date' not in r.stdout and r.returncode == 0
+    msg = r.stdout.strip() or r.stderr.strip() or '오류'
+    return updated, msg
+
+def restart_app():
+    os.execv(sys.executable, [sys.executable, os.path.abspath(__file__)])
+
 def retrigger_device(sysfs_path):
     return pkexec('udevadm', 'trigger', '--action=add', sysfs_path)
 
@@ -263,7 +295,7 @@ def _sc(widget, kind):
 
 class App(Gtk.Window):
     def __init__(self):
-        super().__init__(title='IME & USB 장치 관리')
+        super().__init__(title=f'IME & USB 장치 관리  v{VERSION}')
         self.set_border_width(14)
         self.set_default_size(500, -1)
         self.set_resizable(True)
@@ -277,6 +309,7 @@ class App(Gtk.Window):
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         self.add(root)
+        root.pack_start(self._build_update_card(), False, False, 0)
         root.pack_start(self._build_ime_card(), False, False, 0)
         root.pack_start(self._build_kbd_test_card(), False, False, 0)
         root.pack_start(self._build_usb_card(), True, True, 0)
@@ -285,6 +318,79 @@ class App(Gtk.Window):
         self._scan_usb()
         GLib.timeout_add_seconds(30, self._auto_refresh)
         self.show_all()
+
+    # ══════════════════════════════════════════════════════════════════
+    # 업데이트 카드
+    # ══════════════════════════════════════════════════════════════════
+
+    def _build_update_card(self):
+        card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        card.get_style_context().add_class('card')
+        card.set_margin_bottom(0)
+
+        local_commit = get_local_commit()
+        info = Gtk.Label(label=f'버전 v{VERSION}  ({local_commit})', xalign=0)
+        info.get_style_context().add_class('sub-label')
+        card.pack_start(info, True, True, 0)
+
+        self._update_msg = Gtk.Label(label='', xalign=1)
+        self._update_msg.get_style_context().add_class('sub-label')
+        card.pack_start(self._update_msg, False, False, 0)
+
+        self._update_btn = Gtk.Button(label='업데이트 확인')
+        self._update_btn.get_style_context().add_class('btn-ghost')
+        self._update_btn.get_style_context().add_class('btn-sm')
+        self._update_btn.connect('clicked', self._on_check_update)
+        card.pack_end(self._update_btn, False, False, 0)
+
+        return card
+
+    def _on_check_update(self, btn):
+        btn.set_sensitive(False)
+        btn.set_label('확인 중…')
+        self._update_msg.set_text('')
+
+        def worker():
+            local = get_local_commit()
+            # fetch 먼저
+            run(['git', '-C', APP_DIR, 'fetch', 'origin', 'main'], timeout=10)
+            remote = get_remote_commit()
+            if local == remote:
+                GLib.idle_add(self._on_update_checked, False, '최신 버전입니다')
+            else:
+                GLib.idle_add(self._on_update_checked, True, f'업데이트 있음  {local} → {remote}')
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_update_checked(self, has_update, msg):
+        self._update_msg.set_text(msg)
+        if has_update:
+            self._update_btn.set_label('지금 업데이트')
+            self._update_btn.get_style_context().remove_class('btn-ghost')
+            self._update_btn.get_style_context().add_class('btn-primary')
+            self._update_btn.connect('clicked', self._on_do_update)
+        else:
+            self._update_btn.set_label('업데이트 확인')
+        self._update_btn.set_sensitive(True)
+
+    def _on_do_update(self, btn):
+        btn.set_sensitive(False)
+        btn.set_label('업데이트 중…')
+
+        def worker():
+            updated, msg = do_git_pull()
+            GLib.idle_add(self._on_update_done, updated, msg)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_update_done(self, updated, msg):
+        if updated:
+            self._update_msg.set_text('완료 — 재시작합니다…')
+            GLib.timeout_add(1200, restart_app)
+        else:
+            self._update_msg.set_text(f'실패: {msg[:60]}')
+            self._update_btn.set_label('업데이트 확인')
+            self._update_btn.set_sensitive(True)
 
     # ══════════════════════════════════════════════════════════════════
     # IME 카드
