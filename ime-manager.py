@@ -122,19 +122,29 @@ def apply_ime(ime):
         return False, '/etc/environment 수정 취소됨'
     os.unlink(tmp)
 
+    # 다른 IME 데몬 종료
     for other in IME_LIST:
         if other != ime and pgrep(IME_PROC[other]):
             run(['pkill', '-x', IME_PROC[other]])
 
     if ime == 'ibus':
-        run(['systemctl', '--user', 'start', 'ibus.service'])
+        # fcitx5 서비스 비활성화 후 ibus 활성화
+        run(['systemctl', '--user', 'disable', '--now', 'fcitx5-korean.service'])
+        run(['systemctl', '--user', 'enable', '--now', 'ibus.service'])
         if not pgrep('ibus-daemon'):
             subprocess.Popen(['ibus-daemon', '--replace', '--xim'], start_new_session=True)
     elif ime == 'fcitx5':
-        run(['systemctl', '--user', 'stop', 'ibus.service'])
-        subprocess.Popen(['fcitx5', '-d'], start_new_session=True)
+        # ibus 서비스 비활성화 후 fcitx5 활성화
+        run(['systemctl', '--user', 'disable', '--now', 'ibus.service'])
+        run(['systemctl', '--user', 'enable', 'fcitx5-korean.service'])
+        if pgrep('fcitx5'):
+            run(['pkill', '-x', 'fcitx5'])
+            import time; time.sleep(1)
+        subprocess.Popen(['fcitx5', '-d', '--replace'], start_new_session=True)
     elif ime == 'kime':
-        run(['systemctl', '--user', 'stop', 'ibus.service'])
+        # ibus/fcitx5 서비스 모두 비활성화
+        run(['systemctl', '--user', 'disable', '--now', 'ibus.service'])
+        run(['systemctl', '--user', 'disable', '--now', 'fcitx5-korean.service'])
         subprocess.Popen(['kime'], start_new_session=True)
 
     return True, f'{ime} 적용 완료. 앱 재시작 또는 로그아웃 후 완전히 반영됩니다.'
@@ -350,10 +360,19 @@ class App(Gtk.Window):
         ime = self._selected_ime
         env = read_ime_from_env()
         running = ime_running(ime)
+
+        # 경쟁 IME 서비스 감지
+        conflict = []
+        if ime == 'fcitx5' and pgrep('ibus-daemon'):
+            conflict.append('ibus')
+        if ime == 'ibus' and pgrep('fcitx5'):
+            conflict.append('fcitx5')
+
         env_txt = '✅ /etc/environment 일치' if ime == env else f'⚠ /etc/environment: {env}'
         daemon_txt = '✅ 데몬 실행 중' if running else '❌ 데몬 중지됨'
-        self._ime_msg.set_text(f'{env_txt}   {daemon_txt}')
-        _sc(self._ime_msg, 'ok' if running else 'err')
+        conflict_txt = f'  ⚠ {", ".join(conflict)} 동시 실행 중 (충돌)' if conflict else ''
+        self._ime_msg.set_text(f'{env_txt}   {daemon_txt}{conflict_txt}')
+        _sc(self._ime_msg, 'warn' if conflict else ('ok' if running else 'err'))
 
     def _on_install_ime(self, btn, ime):
         if ime == 'kime':
